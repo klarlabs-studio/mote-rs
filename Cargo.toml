@@ -36,7 +36,7 @@ http = ["dep:sha2", "dep:axum", "mote-rs-protocol/transport-streamable-http-serv
 mote-rs-protocol = { version = "0.3.0", path = "crates/mote-rs-protocol", default-features = false, features = ["server", "schemars"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 thiserror = "2"
 jsonschema = { version = "0.59", default-features = false }
 regex = "1"
