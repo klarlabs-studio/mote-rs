@@ -18,7 +18,10 @@ use pin_project_lite::pin_project;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 
-use super::session::{EventStore, EventStoreError, SessionManager};
+use super::{
+    session::{EventStore, EventStoreError, SessionManager},
+    singleton_headers,
+};
 use crate::{
     RoleServer,
     model::{
@@ -257,6 +260,13 @@ fn validate_protocol_version_header(
         }
     }
     Ok(())
+}
+
+fn repeated_header_response(name: &str) -> BoxResponse {
+    Response::builder()
+        .status(http::StatusCode::BAD_REQUEST)
+        .body(Full::new(Bytes::from(format!("Bad Request: duplicate {name} header"))).boxed())
+        .expect("valid response")
 }
 
 fn message_has_per_request_protocol_version(message: &ClientJsonRpcMessage) -> bool {
@@ -1210,6 +1220,12 @@ where
                 )
                 .expect("valid response"));
         }
+        if let Some(name) = singleton_headers::repeated(
+            request.headers(),
+            &[HEADER_MCP_PROTOCOL_VERSION, HEADER_LAST_EVENT_ID],
+        ) {
+            return Ok(repeated_header_response(name));
+        }
         validate_protocol_version_header(request.headers(), false)?;
 
         let Some(last_event_id) = request
@@ -1280,6 +1296,21 @@ where
             Ok(message) => message,
             Err(response) => return Ok(*response),
         };
+
+        // Refuse an ambiguous version before any rule below reads it. The
+        // routing headers have their own check in `validate_standard_headers`.
+        if let Some(name) =
+            singleton_headers::repeated(&part.headers, &[HEADER_MCP_PROTOCOL_VERSION])
+        {
+            let id = match &message {
+                ClientJsonRpcMessage::Request(request) => Some(request.id.clone()),
+                _ => None,
+            };
+            return Ok(header_mismatch_jsonrpc_response(
+                id,
+                format!("duplicate {name} header"),
+            ));
+        }
 
         // Stateless mode:
         // - on initialize: the header (if present) must match `params.protocolVersion`

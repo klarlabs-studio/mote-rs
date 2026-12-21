@@ -40,6 +40,9 @@ same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 
 ### Fixed
 
+- The Streamable HTTP server refuses a request that repeats
+  `MCP-Protocol-Version`, or `Last-Event-ID` on GET, with HTTP 400 before any
+  handler or replay runs. It used to act on the first value (#12).
 - `ttlMs` accepts every JSON number form (integral floats, exponents,
   fractions, values above `i64::MAX`) and never extends freshness; such results
   were silently decoded as `CustomResult`. `DiscoverResult` clamps a negative
