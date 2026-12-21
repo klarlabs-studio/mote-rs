@@ -23,6 +23,12 @@ same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 - Wire behaviour is unchanged, including the client implementation name
   `mcp-rs` and the JSON-RPC request ids.
 
+### Security
+
+- `serde_json` is required at 1.0.157 or later in all four packages, not only
+  in the lockfile, so a downstream build cannot resolve a version affected by
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650 or RUSTSEC-2026-0659 (#11).
+
 ### Deprecated
 
 - `klarlabs-mcp` 0.3.0 and `klarlabs-mcp-protocol` 0.3.0 are re-export shims
