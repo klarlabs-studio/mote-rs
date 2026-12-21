@@ -66,3 +66,5 @@ and its license notice stay in place.
 
 - Slice 1, JSON-RPC request-id wire codec:
   `crates/mote-rs-protocol/src/model/request_id_codec.rs` (MIT, integrated for request-ID serialization). See `docs/independent/0001-request-id-codec.md`.
+- Slice 2, repeated singleton HTTP metadata:
+  `crates/mote-rs-protocol/src/transport/streamable_http_server/singleton_headers.rs` (MIT, new check). See `docs/independent/0002-singleton-http-metadata.md`.

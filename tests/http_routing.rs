@@ -198,6 +198,19 @@ async fn duplicate_routing_headers_are_rejected_before_dispatch() {
             ("Mcp-Param-Region", "eu-central1"),
             ("Mcp-Param-Region", "eu-central1"),
         ],
+        // `post` already sends the current version once.
+        vec![
+            ("MCP-Protocol-Version", VERSION),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "deploy"),
+            ("Mcp-Param-Region", "eu-central1"),
+        ],
+        vec![
+            ("MCP-Protocol-Version", "2025-03-26"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "deploy"),
+            ("Mcp-Param-Region", "eu-central1"),
+        ],
     ] {
         rejected(post(&client, &url, &headers).await).await;
         assert_eq!(
