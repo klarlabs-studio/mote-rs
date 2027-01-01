@@ -4,8 +4,8 @@ Repository: https://github.com/klarlabs-studio/mote-rs
 
 | Package | Rust import | Version | Role |
 | --- | --- | --- | --- |
-| `mote-rs-protocol` | `mote_rs_protocol` | `0.3.0` | protocol engine |
-| `mote-rs` | `mote_rs` | `0.3.0` | framework |
+| `mote-rs-protocol` | `mote_rs_protocol` | `0.3.1` | protocol engine |
+| `mote-rs` | `mote_rs` | `0.3.1` | framework |
 | `klarlabs-mcp-protocol` | `mcp_protocol` | `0.3.0` | deprecated shim, re-exports `mote-rs-protocol` |
 | `klarlabs-mcp` | `mcp_rs` | `0.3.0` | deprecated shim, re-exports `mote-rs` |
 

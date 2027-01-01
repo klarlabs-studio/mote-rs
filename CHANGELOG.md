@@ -4,15 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] - Unreleased
-
-First release as **Mote: Model Context Protocol for Rust**. The API is the
-same as `klarlabs-mcp` 0.2.0, plus the fixes below.
+## [0.3.1] - 2027-01-01
 
 ### Added
 
 - Opt-in stateless HTTP compatibility with older MCP clients through
   `http_router_compatible` and `serve_http_compatible` (#17).
+
+### Security
+
+- `mote-rs` and `mote-rs-protocol` require `serde_json` 1.0.157 or later, not
+  only in the lockfile, so a downstream build cannot resolve a version affected
+  by RUSTSEC-2026-0649, RUSTSEC-2026-0650 or RUSTSEC-2026-0659 (#11).
+
+### Fixed
+
+- The Streamable HTTP server refuses a request that repeats
+  `MCP-Protocol-Version`, or `Last-Event-ID` on GET, with HTTP 400 before any
+  handler or replay runs. It used to act on the first value (#12).
+
+## [0.3.0] - 2026-12-08
+
+First release as **Mote: Model Context Protocol for Rust**. The API is the
+same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 
 ### Changed
 
@@ -28,12 +42,6 @@ same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 - Wire behaviour is unchanged, including the client implementation name
   `mcp-rs` and the JSON-RPC request ids.
 
-### Security
-
-- `serde_json` is required at 1.0.157 or later in all four packages, not only
-  in the lockfile, so a downstream build cannot resolve a version affected by
-  RUSTSEC-2026-0649, RUSTSEC-2026-0650 or RUSTSEC-2026-0659 (#11).
-
 ### Deprecated
 
 - `klarlabs-mcp` 0.3.0 and `klarlabs-mcp-protocol` 0.3.0 are re-export shims
@@ -45,9 +53,6 @@ same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 
 ### Fixed
 
-- The Streamable HTTP server refuses a request that repeats
-  `MCP-Protocol-Version`, or `Last-Event-ID` on GET, with HTTP 400 before any
-  handler or replay runs. It used to act on the first value (#12).
 - `ttlMs` accepts every JSON number form (integral floats, exponents,
   fractions, values above `i64::MAX`) and never extends freshness; such results
   were silently decoded as `CustomResult`. `DiscoverResult` clamps a negative
@@ -63,5 +68,6 @@ same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 
 First crates.io release, as `klarlabs-mcp` and `klarlabs-mcp-protocol`.
 
-[0.3.0]: https://github.com/klarlabs-studio/mote-rs/compare/v0.2.0...HEAD
+[0.3.1]: https://github.com/klarlabs-studio/mote-rs/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/klarlabs-studio/mote-rs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/klarlabs-studio/mote-rs/releases/tag/v0.2.0

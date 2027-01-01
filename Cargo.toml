@@ -1,6 +1,6 @@
 [package]
 name = "mote-rs"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.89"
 publish = ["crates-io"]
@@ -33,7 +33,7 @@ stdio = ["mote-rs-protocol/transport-io"]
 http = ["dep:sha2", "dep:axum", "mote-rs-protocol/transport-streamable-http-server", "tokio/net"]
 
 [dependencies]
-mote-rs-protocol = { version = "0.3.0", path = "crates/mote-rs-protocol", default-features = false, features = ["server", "schemars"] }
+mote-rs-protocol = { version = "0.3.1", path = "crates/mote-rs-protocol", default-features = false, features = ["server", "schemars"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
@@ -61,7 +61,7 @@ reqwest = { version = "0.13", optional = true, default-features = false, feature
 
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
-mote-rs-protocol = { version = "0.3.0", path = "crates/mote-rs-protocol", default-features = false, features = ["client", "transport-async-rw"] }
+mote-rs-protocol = { version = "0.3.1", path = "crates/mote-rs-protocol", default-features = false, features = ["client", "transport-async-rw"] }
 tokio = { version = "1", features = ["rt-multi-thread", "signal", "io-util", "test-util"] }
 
 [[example]]
