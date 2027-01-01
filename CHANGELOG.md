@@ -9,6 +9,11 @@ All notable changes to this project are documented here. The format follows
 First release as **Mote: Model Context Protocol for Rust**. The API is the
 same as `klarlabs-mcp` 0.2.0, plus the fixes below.
 
+### Added
+
+- Opt-in stateless HTTP compatibility with older MCP clients through
+  `http_router_compatible` and `serve_http_compatible` (#17).
+
 ### Changed
 
 - The packages are renamed: `klarlabs-mcp` is now `mote-rs` (import `mote_rs`),

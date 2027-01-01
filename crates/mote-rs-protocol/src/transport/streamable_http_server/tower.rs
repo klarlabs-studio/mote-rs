@@ -26,14 +26,15 @@ use crate::{
     RoleServer,
     model::{
         ClientJsonRpcMessage, ClientRequest, ErrorCode, ErrorData, GetExtensions, GetMeta,
-        JsonObject, JsonRpcError, ProtocolVersion, RequestId, ServerJsonRpcMessage,
+        JsonObject, JsonRpcError, ProtocolVersion, RequestId, RequestMetaObject,
+        ServerJsonRpcMessage,
     },
     service::serve_directly_with_ct,
     transport::{
         OneshotTransport,
         common::{
             http_header::{
-                EVENT_STREAM_MIME_TYPE, HEADER_LAST_EVENT_ID, HEADER_MCP_METHOD,
+                EVENT_STREAM_MIME_TYPE, HEADER_LAST_EVENT_ID, HEADER_MCP_METHOD, HEADER_MCP_NAME,
                 HEADER_MCP_PROTOCOL_VERSION, JSON_MIME_TYPE,
             },
             mcp_headers,
@@ -133,6 +134,7 @@ pub struct StreamableHttpServerConfig {
     /// Enabled by default. All request handling still validates modern inline
     /// metadata before dispatch even when the HTTP header policy is disabled.
     pub stateless_protocol_metadata_required: bool,
+    stateless_legacy_compatibility: bool,
 }
 
 impl Default for StreamableHttpServerConfig {
@@ -148,6 +150,7 @@ impl Default for StreamableHttpServerConfig {
             validate_empty_origin_allowlist: false,
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
             stateless_protocol_metadata_required: true,
+            stateless_legacy_compatibility: false,
         }
     }
 }
@@ -220,13 +223,25 @@ impl StreamableHttpServerConfig {
         self.stateless_protocol_metadata_required = stateless_protocol_metadata_required;
         self
     }
+
+    /// Accept stateless requests for known revisions that use `initialize`.
+    ///
+    /// The handler must support the requested revisions. Older requests can
+    /// omit per-request protocol metadata. Without a version header, an
+    /// ordinary request with no modern version claim uses 2025-03-26. Modern
+    /// discovery and requests declaring the modern revision keep their
+    /// existing checks.
+    pub fn with_stateless_legacy_compatibility(mut self) -> Self {
+        self.stateless_legacy_compatibility = true;
+        self
+    }
 }
 
 /// Validates the `MCP-Protocol-Version` header on incoming HTTP requests.
 ///
 /// Per the MCP 2025-06-18 spec:
 /// - If the header is present but contains an unsupported version, return 400 Bad Request.
-/// - If the header is absent, assume `2025-03-26` for backwards compatibility (no error).
+/// - If the header is absent, compatibility mode uses `2025-03-26` on older requests.
 fn validate_protocol_version_header(
     headers: &http::HeaderMap,
     allow_unknown: bool,
@@ -276,6 +291,37 @@ fn message_has_per_request_protocol_version(message: &ClientJsonRpcMessage) -> b
         }
         _ => false,
     }
+}
+
+fn legacy_request_version(
+    headers: &HeaderMap,
+    message: &ClientJsonRpcMessage,
+) -> Option<ProtocolVersion> {
+    let ClientJsonRpcMessage::Request(request) = message else {
+        return None;
+    };
+    // Malformed parameters can decode as a custom request with the same method.
+    if matches!(request.request.method(), "initialize" | "server/discover") {
+        return None;
+    }
+    if let Some(header) = headers.get(HEADER_MCP_PROTOCOL_VERSION) {
+        return ProtocolVersion::KNOWN_VERSIONS
+            .iter()
+            .find(|version| {
+                version.has_initialize() && header.as_bytes() == version.as_str().as_bytes()
+            })
+            .cloned();
+    }
+    // A body that declares a modern version must still supply its HTTP header.
+    if request
+        .request
+        .get_meta()
+        .protocol_version()
+        .is_some_and(|version| !version.has_initialize())
+    {
+        return None;
+    }
+    Some(ProtocolVersion::V_2025_03_26)
 }
 
 fn method_not_allowed_response() -> BoxResponse {
@@ -362,6 +408,7 @@ fn validate_header_matches_init_body(
 fn validate_request_protocol_version_meta(
     headers: &HeaderMap,
     message: &ClientJsonRpcMessage,
+    legacy_version: Option<&ProtocolVersion>,
 ) -> HttpResult<()> {
     let ClientJsonRpcMessage::Request(request) = message else {
         return Ok(());
@@ -375,6 +422,15 @@ fn validate_request_protocol_version_meta(
         .get(HEADER_MCP_PROTOCOL_VERSION)
         .and_then(|value| value.to_str().ok());
     let Some(meta_version) = meta.protocol_version() else {
+        if legacy_version.is_some()
+            && meta.contains_key(RequestMetaObject::META_KEY_PROTOCOL_VERSION)
+        {
+            return Err(invalid_params_jsonrpc_response(
+                Some(request.id.clone()),
+                "Invalid params: malformed protocolVersion in request _meta",
+            )
+            .into());
+        }
         let requires_request_metadata = is_discover
             || header_version
                 .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28.as_str());
@@ -391,7 +447,8 @@ fn validate_request_protocol_version_meta(
         }
         return Ok(());
     };
-    let Some(header_version) = header_version else {
+    let Some(header_version) = header_version.or(legacy_version.map(ProtocolVersion::as_str))
+    else {
         return Err(header_mismatch_jsonrpc_response(
             Some(request.id.clone()),
             "request _meta protocolVersion requires MCP-Protocol-Version header",
@@ -399,10 +456,15 @@ fn validate_request_protocol_version_meta(
         .into());
     };
     if header_version != meta_version.as_str() {
+        let version_source = if headers.contains_key(HEADER_MCP_PROTOCOL_VERSION) {
+            "MCP-Protocol-Version header"
+        } else {
+            "default HTTP protocol version"
+        };
         return Err(header_mismatch_jsonrpc_response(
             Some(request.id.clone()),
             format!(
-                "MCP-Protocol-Version header ({header_version}) does not match request _meta protocolVersion ({meta_version})"
+                "{version_source} ({header_version}) does not match request _meta protocolVersion ({meta_version})"
             ),
         )
         .into());
@@ -484,7 +546,6 @@ fn jsonrpc_http_status(
     let ServerJsonRpcMessage::Error(error) = message else {
         return http::StatusCode::OK;
     };
-    // Legacy requests bypass this mapper and retain HTTP 200 JSON-RPC errors.
     match error.error.code {
         ErrorCode::UNSUPPORTED_PROTOCOL_VERSION
         | ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY
@@ -523,7 +584,8 @@ fn header_mismatch_jsonrpc_response(
 
 /// Validates SEP-2243 `Mcp-Method` / `Mcp-Name` / `Mcp-Param-*` headers against the body.
 ///
-/// Only enforced when the request declares a protocol version `>= STANDARD_HEADERS`.
+/// Enforced when the request declares a protocol version `>= STANDARD_HEADERS`,
+/// or when it supplies routing headers on the compatibility endpoint.
 /// The `initialize` handshake is exempt from *requiring* them: clients emit these
 /// headers only after the version has been negotiated. But like
 /// `validate_header_matches_init_body`, a *supplied* `Mcp-Method` header that
@@ -533,13 +595,20 @@ fn header_mismatch_jsonrpc_response(
 fn validate_standard_headers(
     headers: &HeaderMap,
     message: &ClientJsonRpcMessage,
+    check_supplied_headers: bool,
     tool_schema: impl Fn(&str) -> Option<Arc<JsonObject>>,
 ) -> HttpResult<()> {
     let version_requires_headers = headers
         .get(HEADER_MCP_PROTOCOL_VERSION)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|version| version >= ProtocolVersion::STANDARD_HEADERS.as_str());
-    if !version_requires_headers {
+    let has_routing_headers = check_supplied_headers
+        && (headers.contains_key(HEADER_MCP_METHOD)
+            || headers.contains_key(HEADER_MCP_NAME)
+            || headers
+                .keys()
+                .any(|name| name.as_str().starts_with("mcp-param-")));
+    if !version_requires_headers && !has_routing_headers {
         return Ok(());
     }
 
@@ -1104,12 +1173,19 @@ where
         service: S,
         mut request: crate::model::JsonRpcRequest<ClientRequest>,
         parts: http::request::Parts,
+        legacy_version: Option<ProtocolVersion>,
     ) -> HttpResult<BoxResponse> {
         let request_meta_malformed = !request
             .request
             .get_meta()
             .missing_required_keys(&ProtocolVersion::V_2026_07_28)
             .is_empty();
+        let legacy_request = legacy_version.is_some();
+        if let Some(version) = legacy_version {
+            // Only the effective version is known for this request. A fresh
+            // peer below leaves client info and capabilities unset.
+            request.request.get_meta_mut().set_protocol_version(version);
+        }
         request.request.extensions_mut().insert(parts);
         let (transport, mut receiver) =
             OneshotTransport::<RoleServer>::new(ClientJsonRpcMessage::Request(request));
@@ -1148,7 +1224,11 @@ where
             &first,
             ServerJsonRpcMessage::Response(_) | ServerJsonRpcMessage::Error(_)
         );
-        let status = jsonrpc_http_status(&first, request_meta_malformed);
+        let status = if legacy_request {
+            http::StatusCode::OK
+        } else {
+            jsonrpc_http_status(&first, request_meta_malformed)
+        };
         if terminal && (self.config.json_response || status != http::StatusCode::OK) {
             // This message is the whole reply, so `receiver` is dropped here and
             // anything the handler emits afterwards is undeliverable. Cancel it so
@@ -1314,27 +1394,31 @@ where
 
         // Stateless mode:
         // - on initialize: the header (if present) must match `params.protocolVersion`
-        // - on every other request: the header must name a known version.
-        //
-        // The opt-in seam applies only here so legacy session routing and
-        // its error precedence remain unchanged.
-        validate_required_protocol_header(&self.config, &part.headers, &message)?;
-        let has_per_request_version = message_has_per_request_protocol_version(&message);
-        match &message {
-            ClientJsonRpcMessage::Request(req) => {
-                if let ClientRequest::InitializeRequest(init_req) = &req.request {
-                    validate_header_matches_init_body(
-                        &part.headers,
-                        init_req.params.protocol_version.as_str(),
-                        Some(req.id.clone()),
-                    )?;
-                } else {
-                    validate_protocol_version_header(&part.headers, has_per_request_version)?;
-                }
+        // - ordinary older requests can omit the header in compatibility mode.
+        let compatibility = self.config.stateless_legacy_compatibility;
+        let legacy_version = if compatibility {
+            legacy_request_version(&part.headers, &message)
+        } else {
+            None
+        };
+        if legacy_version.is_none() {
+            validate_required_protocol_header(&self.config, &part.headers, &message)?;
+        }
+        if let ClientJsonRpcMessage::Request(request) = &message
+            && let ClientRequest::InitializeRequest(init) = &request.request
+        {
+            validate_header_matches_init_body(
+                &part.headers,
+                init.params.protocol_version.as_str(),
+                Some(request.id.clone()),
+            )?;
+            if compatibility {
+                validate_protocol_version_header(&part.headers, false)?;
             }
-            _ => {
-                validate_protocol_version_header(&part.headers, has_per_request_version)?;
-            }
+        } else {
+            let allow_unknown =
+                !compatibility && message_has_per_request_protocol_version(&message);
+            validate_protocol_version_header(&part.headers, allow_unknown)?;
         }
         // Resolve exactly one service for schema admission and dispatch. Tool
         // definitions can change between requests (including absent -> present),
@@ -1343,14 +1427,16 @@ where
             .get_service()
             .map_err(internal_error_response("get service"))?;
         let service = service.request_snapshot().unwrap_or(service);
-        validate_standard_headers(&part.headers, &message, |name| {
+        validate_standard_headers(&part.headers, &message, compatibility, |name| {
             service.get_tool(name).map(|tool| tool.input_schema)
         })?;
-        validate_request_protocol_version_meta(&part.headers, &message)?;
-        validate_required_protocol_meta(&self.config, &message)?;
+        validate_request_protocol_version_meta(&part.headers, &message, legacy_version.as_ref())?;
+        if legacy_version.is_none() {
+            validate_required_protocol_meta(&self.config, &message)?;
+        }
         match message {
             ClientJsonRpcMessage::Request(request) => {
-                self.serve_negotiated_request_directly(service, request, part)
+                self.serve_negotiated_request_directly(service, request, part, legacy_version)
                     .await
             }
             ClientJsonRpcMessage::Notification(_notification) => {

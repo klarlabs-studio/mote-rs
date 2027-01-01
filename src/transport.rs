@@ -8,13 +8,15 @@
 mod modern;
 #[cfg(feature = "webhooks")]
 pub mod webhook;
+#[cfg(any(feature = "stdio", feature = "http"))]
+use modern::Compatible;
 #[cfg(any(
     feature = "stdio",
     feature = "http",
     feature = "websocket",
     feature = "grpc"
 ))]
-use modern::{Compatible, Modern};
+use modern::Modern;
 #[cfg(any(feature = "stdio", feature = "http"))]
 use mote_rs_protocol::ServerHandler;
 #[cfg(feature = "stdio")]
@@ -68,7 +70,7 @@ pub async fn serve_stdio<H: ServerHandler>(
 ///
 /// Retired methods stay rejected and discovery behaves as in [`serve_stdio`];
 /// only the `initialize` handshake of the earlier revisions is added. The
-/// default [`serve_stdio`] and every other entry point remain modern-only.
+/// default [`serve_stdio`] remains modern-only.
 ///
 /// # Errors
 /// Returns an initialization error or a failure from the SDK background task.
@@ -141,7 +143,7 @@ pub async fn serve_stdio_with_max_message_size<H: ServerHandler>(
     Ok(())
 }
 
-/// Host policy for modern, stateless Streamable HTTP.
+/// Host policy for stateless Streamable HTTP.
 ///
 /// Defaults retain SDK loopback admission, a 4 MiB request body limit and SSE
 /// responses. TLS and endpoint authentication belong to the hosting application.
@@ -202,6 +204,43 @@ pub fn http_router_with_config<H: ServerHandler + Clone>(
     shutdown: CancellationToken,
     policy: HttpServerConfig,
 ) -> axum::Router {
+    http_router_for(Modern(server), http_config(shutdown, policy))
+}
+
+/// Streamable HTTP at `/mcp` for current clients and older clients that use
+/// `initialize`. Later requests use a known version from `MCP-Protocol-Version`
+/// or fall back to 2025-03-26. Each request is independent and uses no session ID.
+///
+/// The same host, Origin and body policies apply as in [`http_router_with_config`].
+/// Add authentication as an outer layer on the returned router.
+///
+/// ```
+/// use mote_rs::{Server, transport::{HttpServerConfig, http_router_compatible}};
+/// use tokio_util::sync::CancellationToken;
+///
+/// let router = http_router_compatible(
+///     Server::new("tools", "1"),
+///     CancellationToken::new(),
+///     HttpServerConfig::default(),
+/// );
+/// ```
+#[cfg(feature = "http")]
+pub fn http_router_compatible<H: ServerHandler + Clone>(
+    server: H,
+    shutdown: CancellationToken,
+    policy: HttpServerConfig,
+) -> axum::Router {
+    http_router_for(
+        Compatible(server),
+        http_config(shutdown, policy).with_stateless_legacy_compatibility(),
+    )
+}
+
+#[cfg(feature = "http")]
+fn http_config(
+    shutdown: CancellationToken,
+    policy: HttpServerConfig,
+) -> StreamableHttpServerConfig {
     let mut config = StreamableHttpServerConfig::default()
         .with_cancellation_token(shutdown)
         .with_allowed_hosts(policy.allowed_hosts)
@@ -212,8 +251,16 @@ pub fn http_router_with_config<H: ServerHandler + Clone>(
             .with_allowed_origins(origins)
             .enforce_origin_validation();
     }
+    config
+}
+
+#[cfg(feature = "http")]
+fn http_router_for<H: ServerHandler + Clone>(
+    server: H,
+    config: StreamableHttpServerConfig,
+) -> axum::Router {
     let service = StreamableHttpService::new(
-        move || Ok(Modern(server.clone())),
+        move || Ok(server.clone()),
         NeverSessionManager::default().into(),
         config,
     );
@@ -247,6 +294,28 @@ pub async fn serve_http_with_config<H: ServerHandler + Clone>(
     axum::serve(
         listener,
         http_router_with_config(server, shutdown.child_token(), policy),
+    )
+    .with_graceful_shutdown(shutdown.cancelled_owned())
+    .await?;
+    Ok(())
+}
+
+/// Serve [`http_router_compatible`] using a caller-owned listener and await
+/// graceful shutdown. To install host authentication, layer it over the router
+/// and serve that router directly.
+///
+/// # Errors
+/// Returns an I/O error if the HTTP server fails.
+#[cfg(feature = "http")]
+pub async fn serve_http_compatible<H: ServerHandler + Clone>(
+    server: H,
+    listener: tokio::net::TcpListener,
+    shutdown: CancellationToken,
+    policy: HttpServerConfig,
+) -> Result<(), TransportError> {
+    axum::serve(
+        listener,
+        http_router_compatible(server, shutdown.child_token(), policy),
     )
     .with_graceful_shutdown(shutdown.cancelled_owned())
     .await?;

@@ -35,8 +35,10 @@ on the `rmcp` or `rmcp-macros` packages. The engine is an attributed source fork
 of rmcp 3.5.1, maintained here; see [provenance and licensing](UPSTREAM.md).
 This is a tested core parity milestone, **not full feature parity with Mote for Go**.
 
-**Protocol policy: MCP 2026-07-28 only, using `server/discover`.**
-The protocol engine rejects `initialize`; clients never fall back to it.
+**By default, Mote serves MCP 2026-07-28 using `server/discover`.**
+The default server entry points reject `initialize`, and Mote clients use
+discovery without fallback. Server hosts can opt in to older clients with
+`transport::serve_stdio_compatible` or the compatible HTTP entry points.
 Legacy task APIs, split HTTP/SSE, roots, and sampling are outside this port.
 Some inherited model types remain for decoding and rejecting retired messages;
 they do not imply support for those protocols.
@@ -199,6 +201,13 @@ streamed uploads without Content-Length and return HTTP 413 before tool dispatch
 JSON preference falls back to SSE if a handler sends progress or another message
 before its final response. Both helpers keep transport sessions disabled and use
 the supplied cancellation token. The default helpers retain their existing policy.
+
+Use `transport::http_router_compatible(server, shutdown, policy)` when the same
+endpoint needs to serve clients that start with `initialize` as well as current
+clients. Install any OAuth or other authentication middleware around that router.
+`transport::serve_http_compatible(server, listener, shutdown, policy)` serves it
+directly on a caller-owned listener. Compatibility is off by default. Both
+helpers keep HTTP stateless and use the same `HttpServerConfig`.
 
 ## Port status
 
