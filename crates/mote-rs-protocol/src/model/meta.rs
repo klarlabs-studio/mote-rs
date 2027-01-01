@@ -392,7 +392,7 @@ pub struct RequestMetaObject(pub MetaObject);
 
 impl RequestMetaObject {
     const PROGRESS_TOKEN_FIELD: &str = "progressToken";
-    const META_KEY_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+    pub(crate) const META_KEY_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
     const META_KEY_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
     const META_KEY_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
     const META_KEY_LOG_LEVEL: &str = "io.modelcontextprotocol/logLevel";

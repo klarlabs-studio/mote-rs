@@ -805,7 +805,7 @@ mod response_reconnection_tests {
             })
             .boxed();
             let (connector, attempts) = connector(vec![]);
-            let mut stream = Box::pin(SseAutoReconnectStream::new_after_event_id(
+            let mut stream = std::pin::pin!(SseAutoReconnectStream::new_after_event_id(
                 input,
                 connector,
                 policy(),

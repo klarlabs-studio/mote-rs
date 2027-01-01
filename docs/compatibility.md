@@ -7,7 +7,7 @@
 
 # Modern compatibility contract
 
-Only MCP **2026-07-28** is supported. `Server` and `LiveServer` advertise that
+By default, the server supports MCP **2026-07-28**. `Server` and `LiveServer` advertise that
 revision alone and reject `initialize`. `Client::connect` uses discovery without
 fallback and a ten-second discovery deadline. `Client::connect_with_timeout`
 overrides that deadline; zero rejects before sending discovery. Expiry returns
@@ -19,9 +19,10 @@ TCP/TLS/upgrade retains its separate ten-second limit.
 `Client::from_service` validates the negotiated revision, returns an
 error, and cancels an unsupported SDK connection. Retired task augmentation,
 `tasks/list`, `tasks/result`, split HTTP/SSE, roots, and sampling are excluded.
-The SDK re-export remains available for native types; it is not a promise to
-support its older protocols. The framework transport helpers enforce the same boundary for custom SDK handlers.
-Hosts that directly use the re-exported SDK own their protocol policy.
+The framework's default transport helpers enforce the same boundary for custom
+SDK handlers. Server hosts can opt in through `serve_stdio_compatible` or the
+[compatible HTTP entry points](#opt-in-http-compatibility). Hosts that directly
+use the re-exported SDK own their protocol policy.
 
 
 Engine `RequestHandle::await_response` deadlines return without waiting for
@@ -116,7 +117,8 @@ Both peers are separately checked against the fixture, not just against each
 other. Every permitted mismatch needs an explicit fixture entry and reason.
 
 The shared cases and task/MRTR tests use 2026-07-28 through modern discovery.
-Negative tests verify that older clients and retired methods are rejected.
+Negative tests verify that the default entry points reject older clients and
+retired methods.
 
 ## Intentional differences
 
@@ -970,8 +972,7 @@ complete notification vocabulary or an eventual webhook SEP.
 
 ## HTTP session-store scope
 
-The framework HTTP router explicitly sets `legacy_session_mode = false` and uses
-rmcp 3.5.1's `NeverSessionManager`. Modern requests carry their own protocol/client
+The framework HTTP routers use `NeverSessionManager`. Modern requests carry their own protocol/client
 metadata and do not allocate or restore transport sessions. GET and DELETE on
 `/mcp` return 405 with `Allow: POST`; the router has no event store for resumable
 GET streams. Request-scoped SSE responses to POST remain supported.
@@ -1012,6 +1013,38 @@ validation, fixed-length and chunked oversized requests, a zero-byte limit,
 continued service after rejection, modern-only endpoints, JSON success, progress
 notification ordering through SSE fallback and active-request cancellation.
 These checks do not certify proxy rewriting, CORS preflight or production TLS.
+
+## Opt-in HTTP compatibility
+
+`http_router_compatible(server, shutdown, policy)` serves current clients and
+clients that start with `initialize` on the same `/mcp` endpoint.
+`serve_http_compatible(server, listener, shutdown, policy)` serves that router on a
+caller-owned listener. Compatibility is off by default. Both helpers use
+`HttpServerConfig` and apply the existing Host, Origin and streaming body limits
+before protocol checks. For OAuth or other endpoint authentication, layer the
+host's middleware around the router so it can issue a challenge before MCP
+admission.
+
+`initialize` accepts 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25 and
+returns the requested revision. `notifications/initialized` receives HTTP 202.
+For later requests, `MCP-Protocol-Version` selects a known revision. When the
+header is absent, ordinary older requests use 2025-03-26. Unknown or repeated
+version headers and disagreements between the version header and the body are
+rejected. Legacy JSON-RPC errors after admission are returned in the response
+body with HTTP 200. JSON and request-scoped SSE are available.
+
+Older requests can omit the modern `_meta` fields and routing headers. If they
+send modern routing headers, the router checks them against the body.
+`server/discover` and requests declaring 2026-07-28 still require the modern
+headers and metadata. A modern version in the body still requires a matching
+version header. The legacy fallback selects a wire format only. Host
+authentication, tool authorization and input validation apply to both formats.
+
+Each POST is independent. A handler receives the effective protocol version and
+any client metadata supplied on that request. Client info and capabilities from
+an earlier `initialize` are unavailable. The endpoint issues no session IDs.
+GET and DELETE still return HTTP 405 with `Allow: POST`, and retired task
+methods stay rejected.
 
 ## gRPC envelope validation
 
@@ -1071,4 +1104,4 @@ See [tls-interop-report.json](tls-interop-report.json).
 The complete reproducible local acceptance gate is `tests/conformance.py`; its
 scope and distribution boundary are recorded in
 [release-readiness.md](release-readiness.md). Optional Go adapters remain separate
-from native behavior. Legacy protocol support is still excluded.
+from native behavior. The acceptance gate checks the default modern transports.

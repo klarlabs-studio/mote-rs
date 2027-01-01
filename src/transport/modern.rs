@@ -38,9 +38,7 @@ impl<H: ServerHandler> ServerHandler for Modern<H> {
         ))
     }
     async fn discover(&self, context: Context) -> Result<DiscoverResult, ErrorData> {
-        let mut discovery = self.0.discover(context).await?;
-        discovery.supported_versions = vec![ProtocolVersion::V_2026_07_28];
-        Ok(discovery)
+        discover_current(&self.0, context).await
     }
     forward_requests! {
         complete(request: CompleteRequestParams) -> CompleteResult;
@@ -107,14 +105,22 @@ impl<H: ServerHandler> ServerHandler for Modern<H> {
     }
 }
 
-/// Opt-in compatibility with protocol revisions before 2026-07-28, which
-/// negotiate with `initialize`. Everything except negotiation behaves exactly
-/// as [`Modern`]: retired methods stay rejected. Only
-/// `serve_stdio_compatible` wraps a server in it; every default entry point
-/// stays modern-only.
+async fn discover_current(
+    server: &impl ServerHandler,
+    context: Context,
+) -> Result<DiscoverResult, ErrorData> {
+    let mut discovery = server.discover(context).await?;
+    discovery.supported_versions = vec![ProtocolVersion::V_2026_07_28];
+    Ok(discovery)
+}
+
+/// Opt-in compatibility with revisions that negotiate with `initialize`.
+/// Retired methods stay rejected, and stateless HTTP discovery is modern-only.
 #[derive(Clone)]
+#[cfg(any(feature = "stdio", feature = "http", test))]
 pub(super) struct Compatible<H>(pub H);
 
+#[cfg(any(feature = "stdio", feature = "http", test))]
 impl<H: ServerHandler> ServerHandler for Compatible<H> {
     fn request_snapshot(&self) -> Option<Self> {
         self.0.request_snapshot().map(Self)
@@ -148,6 +154,23 @@ impl<H: ServerHandler> ServerHandler for Compatible<H> {
         Ok(info)
     }
     async fn discover(&self, context: Context) -> Result<DiscoverResult, ErrorData> {
+        #[cfg(feature = "http")]
+        if context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .is_some()
+        {
+            if let Some(version) = context
+                .protocol_version()
+                .filter(ProtocolVersion::has_initialize)
+            {
+                return Err(ErrorData::unsupported_protocol_version(
+                    version,
+                    &[ProtocolVersion::V_2026_07_28],
+                ));
+            }
+            return discover_current(&self.0, context).await;
+        }
         let mut discovery = self.0.discover(context).await?;
         discovery.supported_versions = ProtocolVersion::KNOWN_VERSIONS.to_vec();
         Ok(discovery)
