@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "mote-rs"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "axum",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "mote-rs-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
